@@ -1309,8 +1309,11 @@ top:clamp(0px,var(--drag-y),max(0px,calc(100dvh - var(--drag-h))))!important;rig
 }
 }</style>
 <style>
-.series-band{display:flex;align-items:center;gap:8px;padding:5px 0 8px;font-size:12px;color:var(--t2)}
-.series-band select{width:auto;min-width:0;max-width:100%}
+.series-band{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:4px 0 8px;padding:4px 6px 6px;min-width:0;border:1px solid var(--b1);border-radius:8px;color:var(--t2);font-size:12px}
+.series-band legend{padding:0 4px}
+.series-band-option{display:inline-flex;align-items:center;gap:5px;padding:4px 6px;min-height:38px;cursor:pointer}
+.series-band-option input{margin:0}
+.series-band-summary{flex-basis:100%;padding:0 6px 3px;color:var(--t2)}
 .band-inventory{display:flex;gap:8px;flex-wrap:wrap}
 </style>
 </head>
@@ -3952,17 +3955,34 @@ function weightLabel(ex, w){
   if (c==='cable' || c==='machine') return `${EQUIP_LABELS[c]} à ${_fmtKg(w)} kg`;
   return `${EQUIP_LABELS[c]} + ${_fmtKg(w)} kg de lest`;
 }
-function bandSeriesLabel(set){
-  return Object.hasOwn(TRAINING_BANDS, set.band) ? 'Élastique '+TRAINING_BANDS[set.band].toLowerCase() :
-    set.band === 'unspecified' ? 'Élastique · couleur à préciser' : 'Sans élastique';
+function seriesBandColors(set){
+  const colors = Array.isArray(set.band) ? set.band : [set.band];
+  return Object.keys(TRAINING_BANDS).filter(color=>colors.includes(color));
 }
-function setSeriesBand(di,ei,li,value){
-  if (value !== '' && value !== 'unspecified' && !Object.hasOwn(TRAINING_BANDS,value)) return;
+function bandSeriesLabel(set){
+  const colors=seriesBandColors(set);
+  if(colors.length) return 'Élastique'+(colors.length>1?'s ':' ')+colors.map(color=>TRAINING_BANDS[color].toLowerCase()).join(' + ');
+  return set.band === 'unspecified' ? 'Élastique · couleur à préciser' : 'Sans élastique';
+}
+function seriesBandHTML(di,ei,li,set){
+  const colors=seriesBandColors(set);
+  return `<fieldset class="series-band">
+    <legend>Aide · série ${li+1}</legend>
+    ${Object.entries(TRAINING_BANDS).map(([color,label])=>`<label class="series-band-option"><input type="checkbox" value="${color}" ${colors.includes(color)?'checked':''} onchange="setSeriesBands(${di},${ei},${li},this)">${label}</label>`).join('')}
+    <span class="series-band-summary" aria-live="polite">${bandSeriesLabel(set)}</span>
+  </fieldset>`;
+}
+function setSeriesBands(di,ei,li,input){
   const set=S.logs[dateLogKey(di,ei,todayKey())]?.[li];
-  if (!set) return;
-  set.band=value;
+  if(!set) return;
+  const picker=input.closest('.series-band');
+  const colors=Array.from(picker.querySelectorAll('input:checked'),checkbox=>checkbox.value)
+    .filter(color=>Object.hasOwn(TRAINING_BANDS,color));
+  set.band=colors.length>1 ? colors : (colors[0] || '');
   saveState();
   renderSession();
+  const row=document.querySelectorAll('#sv .act-det.open .act-set-wrap')[li];
+  row?.querySelector(`.series-band input[value="${input.value}"]`)?.focus({preventScroll:true});
 }
 // Sélecteur « Matériel » (Prévu + Réalisé). Le choix s'applique à cet exo partout dans la semaine.
 function equipSelectHTML(ex, di, ei){
@@ -4497,7 +4517,7 @@ function buildActDetail(ex,ei,logs,diffs){
       <div class="act-pr">${isPR?`<span class="act-pr-anim">PR</span>`:''}</div>
       <button class="btn btn-danger btn-xs" onclick="removeLog(${di},${ei},${li})">✕</button>
       </div>
-      ${showBand ? `<label class="series-band">Aide <select class="inp" aria-label="Aide à la série ${li+1}" onchange="setSeriesBand(${di},${ei},${li},this.value)">${Object.entries({'':'Sans élastique',unspecified:'Élastique · couleur à préciser',...TRAINING_BANDS}).map(([value,label])=>`<option value="${value}"${(l.band||'')===value?' selected':''}>${label}</option>`).join('')}</select></label>` : ''}
+      ${showBand ? seriesBandHTML(di,ei,li,l) : ''}
     </div>`;
   }).join('');
 
