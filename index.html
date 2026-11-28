@@ -1308,6 +1308,11 @@ position:fixed!important;left:clamp(0px,var(--drag-x),max(0px,calc(100vw - var(-
 top:clamp(0px,var(--drag-y),max(0px,calc(100dvh - var(--drag-h))))!important;right:auto!important;bottom:auto!important;
 }
 }</style>
+<style>
+.series-band{display:flex;align-items:center;gap:8px;padding:5px 0 8px;font-size:12px;color:var(--t2)}
+.series-band select{width:auto;min-width:0;max-width:100%}
+.band-inventory{display:flex;gap:8px;flex-wrap:wrap}
+</style>
 </head>
 <body>
 <nav>
@@ -1535,11 +1540,14 @@ top:clamp(0px,var(--drag-y),max(0px,calc(100dvh - var(--drag-h))))!important;rig
     <!-- Calculateur -->
     <div style="background:var(--s1);border:1px solid var(--b1);border-radius:var(--r2);padding:18px;margin-bottom:18px">
       <div style="font-size:14px;font-weight:600;color:var(--t1);margin-bottom:14px">🧮 Calculateur de disques</div>
-      <div style="display:flex;gap:4px;margin-bottom:14px" id="mat-kind-tabs">
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:14px" id="mat-kind-tabs">
         <button data-k="db" class="mat-kind" style="flex:1">Haltère</button>
         <button data-k="ez" class="mat-kind" style="flex:1">Barre EZ</button>
         <button data-k="straight" class="mat-kind" style="flex:1">Barre droite</button>
         <button data-k="pc" class="mat-kind" style="flex:1">Poids corps</button>
+        <button class="mat-kind" type="button" data-k="cable">Poulie</button>
+        <button class="mat-kind" type="button" data-k="machine">Machine</button>
+        <button class="mat-kind" type="button" data-k="bands">Élastiques</button>
       </div>
       <div id="mat-calc-body"></div>
     </div>
@@ -1978,11 +1986,20 @@ function _sbtKind(name){
   if(/barre/.test(n)) return 'straight';
   return 'db';
 }
+function directEquipCode(name){
+  const n = (name || '').toLowerCase();
+  if (/poulie|câble|cable|pushdown|face.?pull/.test(n)) return 'cable';
+  if (/machine|presse|smith|pec deck|leg curl/.test(n)) return 'machine';
+  if (/traction|dips|pompe|gainage|poids du corps|chin.?up|pull.?up/.test(n)) return 'pc';
+  if (/tirage|corde/.test(n) && !/corde à sauter/.test(n)) return 'cable';
+  return 'pc';
+}
 function _sbtEquip(ex, inv){
   inv = inv || _sbtDefInv();
   if(ex && ex.equip){
     switch(ex.equip){
-      case 'pc':       return {empty:0, two:false, kind:'pc'};
+      case 'pc': case 'body': case 'band': case 'cable': case 'machine':
+        return {empty:0, two:false, kind:'pc'};
       case 'db1':      return {empty:inv.barDumbbell||2.25, two:false, kind:'db'};
       case 'db2':      return {empty:inv.barDumbbell||2.25, two:true,  kind:'db'};
       case 'ez':       return {empty:inv.barEZ||4.5, two:false, kind:'bar', bar:'ez'};
@@ -1991,6 +2008,7 @@ function _sbtEquip(ex, inv){
   }
   var n=((ex&&ex.name)||'').toLowerCase();
   var k=_sbtKind(n);
+  if (!ex?.equip && /poulie|câble|cable|machine/.test(n)) k='pc';
   if(k==='pc')       return {empty:0, two:false, kind:'pc'};
   if(k==='ez')       return {empty:inv.barEZ||4.5, two:false, kind:'bar', bar:'ez'};
   if(k==='straight') return {empty:inv.barStraight||10, two:false, kind:'bar', bar:'straight'};
@@ -3914,36 +3932,47 @@ function _fmtKg(x){ return String(Math.round(x*100)/100).replace('.',','); }
 // Matériel d'un exercice : code + libellé
 function equipCode(ex){
   const e=emptyWeightFor(ex);
-  if(e.kind==='pc') return 'pc';
+  if(e.kind==='pc' && ex.equip==='body') return 'pc';
+  if(e.kind==='pc') return ['band','cable','machine'].includes(ex.equip) ? ex.equip : directEquipCode(ex.name);
   if(e.kind==='bar') return e.bar==='ez' ? 'ez' : 'straight';
   return e.two ? 'db2' : 'db1';
 }
-const EQUIP_LABELS = { db2:'2 haltères', db1:'1 haltère', ez:'Barre EZ', straight:'Barre olympique', pc:'Poids du corps / poulie / machine' };
-const EQUIP_ICONS  = { db2:'🏋️', db1:'🏋️', ez:'〰️', straight:'➖', pc:'🤸' };
+const EQUIP_LABELS = {
+  db2:'2 haltères', db1:'1 haltère', ez:'Barre EZ', straight:'Barre olympique',
+  pc:'Poids du corps', band:'Poids du corps avec aide élastique', cable:'Poulie', machine:'Machine'
+};
+const TRAINING_BANDS = {violet:'Violet', noir:'Noir', vert:'Vert', rouge:'Rouge', orange:'Orange'};
 function equipLabel(ex){ return EQUIP_LABELS[equipCode(ex)]; }
-// Libellé clair d'un poids prévu
 function weightLabel(ex, w){
-  try{
-    const c=equipCode(ex);
-    const isMachine=/poulie|corde|câble|cable|machine|presse|pec deck|smith|pushdown/i.test(ex.name||'');
-    if(!(w>0)) return ({db2:'2 haltères',db1:'1 haltère',ez:'barre EZ',straight:'barre olympique',pc:isMachine?'poulie / machine':'poids du corps'})[c];
-    if(c==='db2') return `2 haltères de ${_fmtKg(w)} kg`;
-    if(c==='db1') return `1 haltère de ${_fmtKg(w)} kg`;
-    if(c==='ez') return `barre EZ chargée à ${_fmtKg(w)} kg`;
-    if(c==='straight') return `barre olympique chargée à ${_fmtKg(w)} kg`;
-    return isMachine ? `poulie / machine à ${_fmtKg(w)} kg` : `poids du corps + ${_fmtKg(w)} kg de lest`;
-  }catch(_){}
-  return `${_fmtKg(w)} kg`;
+  const c=equipCode(ex);
+  if (!(w>0)) return EQUIP_LABELS[c];
+  if (c==='db2') return `2 haltères de ${_fmtKg(w)} kg`;
+  if (c==='db1') return `1 haltère de ${_fmtKg(w)} kg`;
+  if (c==='ez' || c==='straight') return `${EQUIP_LABELS[c]} chargée à ${_fmtKg(w)} kg`;
+  if (c==='cable' || c==='machine') return `${EQUIP_LABELS[c]} à ${_fmtKg(w)} kg`;
+  return `${EQUIP_LABELS[c]} + ${_fmtKg(w)} kg de lest`;
+}
+function bandSeriesLabel(set){
+  return Object.hasOwn(TRAINING_BANDS, set.band) ? 'Élastique '+TRAINING_BANDS[set.band].toLowerCase() :
+    set.band === 'unspecified' ? 'Élastique · couleur à préciser' : 'Sans élastique';
+}
+function setSeriesBand(di,ei,li,value){
+  if (value !== '' && value !== 'unspecified' && !Object.hasOwn(TRAINING_BANDS,value)) return;
+  const set=S.logs[dateLogKey(di,ei,todayKey())]?.[li];
+  if (!set) return;
+  set.band=value;
+  saveState();
+  renderSession();
 }
 // Sélecteur « Matériel » (Prévu + Réalisé). Le choix s'applique à cet exo partout dans la semaine.
 function equipSelectHTML(ex, di, ei){
   const cur=equipCode(ex), manual=!!ex.equip;
-  const opt=(v,l)=>`<option value="${v}"${manual&&ex.equip===v?' selected':''}>${l}</option>`;
+  const opt=(v,l)=>`<option value="${v}"${manual&&(ex.equip===v || (ex.equip==='pc' && (cur==='pc'?'body':cur)===v))?' selected':''}>${l}</option>`;
   return `<div style="display:flex;align-items:center;gap:8px;margin:2px 0 8px;font-family:var(--mono);font-size:10px;color:var(--t3)">
     <span>Matériel :</span>
     <select class="inp" style="flex:1;padding:5px 8px;font-size:11px;height:auto" onchange="setExEquip(${di},${ei},this.value)" onclick="event.stopPropagation()">
-      <option value=""${manual?'':' selected'}>Auto — ${EQUIP_ICONS[cur]} ${EQUIP_LABELS[cur]}</option>
-      ${opt('db2','🏋️ 2 haltères (même poids)')}${opt('db1','🏋️ 1 haltère')}${opt('ez','〰️ Barre EZ')}${opt('straight','➖ Barre olympique / droite')}${opt('pc','🤸 Poids du corps / poulie / machine')}
+      <option value=""${manual?'':' selected'}>Auto — ${EQUIP_LABELS[cur]}</option>
+      ${opt('db2','🏋️ 2 haltères (même poids)')}${opt('db1','🏋️ 1 haltère')}${opt('ez','〰️ Barre EZ')}${opt('straight','➖ Barre olympique / droite')}${opt('body',EQUIP_LABELS.pc)}${opt('band',EQUIP_LABELS.band)}${opt('cable',EQUIP_LABELS.cable)}${opt('machine',EQUIP_LABELS.machine)}
     </select></div>`;
 }
 function setExEquip(di, ei, val){
@@ -4103,9 +4132,12 @@ function chargeLine(ex, w, di, ei){
     if(!ex) return '';
     const e=emptyWeightFor(ex);
     const box=inner=>`<div style="font-family:var(--mono);font-size:11px;color:var(--t2);line-height:1.55;margin:4px 0 10px;padding:10px 12px;background:var(--s2);border:1px solid var(--b1);border-radius:10px">🏋️ ${inner}</div>`;
-    if(e.kind==='pc') return box(w>0
-      ? `Charge : <b>${_fmtKg(w)} kg</b> = le chiffre de la machine / poulie, ou ton lest (ceinture, sac).`
-      : `Au <b>poids du corps</b> (ou poulie / machine) : entre le chiffre de la machine ou ton lest, <b>0</b> si tu n'ajoutes rien.`);
+    if(e.kind==='pc'){
+      const code=equipCode(ex);
+      return box(code==='cable' || code==='machine'
+        ? 'Saisis la charge affichée sur ton appareil.'
+        : 'Saisis uniquement le lest ajouté en kg. Choisis la couleur de l’élastique dans chaque série assistée.');
+    }
     if(!(w>0)) return box(`Pas encore de charge prévue. Fais ta 1re séance avec ce qui te paraît juste : <b>l'app enregistre automatiquement ton poids comme base</b> pour les prochaines fois.`);
     const ach=achievableWeights(ex);
     if(ach.some(a=>Math.abs(a-w)<0.01)) return box(_recipeHTML(ex,w));
@@ -4276,6 +4308,7 @@ function buildActDetail(ex,ei,logs,diffs){
       <span style="color:var(--t4)">Dernière fois (${dateFmt}) :</span>
       <span class="lsd-val">${maxW?maxW+'kg':'—'} × ${maxR}</span>
       ${delta}
+      ${pl.some(set=>set.band) ? `<span>${pl.filter(set=>set.r>0).map((set,index)=>`${index+1}. ${bandSeriesLabel(set)} × ${Number(set.r)}`).join(' · ')}</span>` : ''}
       <button class="btn btn-ghost btn-xs" style="margin-left:auto" onclick="autoFillLast(${di},${ei})">↩ Auto-fill</button>
     </div>`;
   }
@@ -4435,9 +4468,9 @@ function buildActDetail(ex,ei,logs,diffs){
 
   const setRows=logs.map((l,li)=>{
     const totalW = l.w||0;
-    const isPC = false;
+    const showBand = ['pc','band'].includes(equipCode(ex)) || !!l.band;
     const vol = totalW*(l.r||0)||(l.r||0);
-    const isPR = best&&totalW===(best.w||0)&&(l.r||0)===(best.r||0)&&vol>0;
+    const isPR = !l.band && best&&totalW===(best.w||0)&&(l.r||0)===(best.r||0)&&vol>0;
     const beat = ex.weight&&totalW>ex.weight;
 
     // Saisie en DISQUES : barre = disques sur la barre (les 2 côtés) · haltère = disques sur UN haltère.
@@ -4464,6 +4497,7 @@ function buildActDetail(ex,ei,logs,diffs){
       <div class="act-pr">${isPR?`<span class="act-pr-anim">PR</span>`:''}</div>
       <button class="btn btn-danger btn-xs" onclick="removeLog(${di},${ei},${li})">✕</button>
       </div>
+      ${showBand ? `<label class="series-band">Aide <select class="inp" aria-label="Aide à la série ${li+1}" onchange="setSeriesBand(${di},${ei},${li},this.value)">${Object.entries({'':'Sans élastique',unspecified:'Élastique · couleur à préciser',...TRAINING_BANDS}).map(([value,label])=>`<option value="${value}"${(l.band||'')===value?' selected':''}>${label}</option>`).join('')}</select></label>` : ''}
     </div>`;
   }).join('');
 
@@ -5004,6 +5038,14 @@ function plateRenderBody(prefill){
   const body=_plateBodyEl();
   if(!body) return;
   if(_plateKind==='settings'){ plateRenderSettings(); return; }
+  if (_plateKind==='cable' || _plateKind==='machine'){
+    body.innerHTML='<p class="pg-sub">Saisis la charge affichée sur l’appareil dans tes séries.</p>';
+    return;
+  }
+  if (_plateKind==='bands'){
+    body.innerHTML=`<p class="pg-sub">Mes élastiques</p><div class="band-inventory">${Object.values(TRAINING_BANDS).map(label=>`<span class="chip">${label}</span>`).join('')}</div>`;
+    return;
+  }
   if(_plateKind==='pc'){
     body.innerHTML=`<div style="text-align:center;padding:16px 0;font-size:13px;color:var(--t2);line-height:1.6">
       Exercice au <b style="color:var(--t1)">poids du corps</b>.<br>
@@ -5742,7 +5784,7 @@ function getAllLogs(di,ei){
 }
 
 function getBest(di,ei){
-  const all = getAllLogs(di,ei).flatMap(([,v])=>v);
+  const all = getAllLogs(di,ei).flatMap(([,v])=>v).filter(set=>!set.band);
   if(!all.length) return null;
   return all.reduce((a,b)=>((b.w||0)*(b.r||0)>(a.w||0)*(a.r||0)?b:a));
 }
@@ -5785,7 +5827,7 @@ function quickDoneExo(di,ei){
   // Sinon → on remplit avec le poids/reps prévus
   const w=ex.weight||0;
   const r=ex.reps||0;
-  S.logs[k]=Array.from({length:totalSets},()=>({w,r,date:todayKey()}));
+  S.logs[k]=Array.from({length:totalSets},(_,i)=>({...logs[i],w,r,date:todayKey(),band:logs[i]?.band ?? (equipCode(ex)==='band'?'unspecified':'')}));
   if(typeof autoBaseline==='function') autoBaseline(di,ei);
   haptic([20,30,40]);
   saveState();
@@ -5830,7 +5872,7 @@ function addLog(di,ei){
   if(!S.logs[k]) S.logs[k]=[];
   // Série VIDE : tu remplis kg + reps puis valides (Entrée ou en quittant le champ).
   // Les valeurs prévues de l'exercice s'affichent en "placeholder" (gris) comme indication.
-  S.logs[k].push({w:0, r:0, date:todayKey()});
+  S.logs[k].push({w:0, r:0, date:todayKey(), band:equipCode(S.week[di].exercises[ei])==='band'?'unspecified':''});
   saveState(); expandA=ei; renderSession();
   // Focus auto sur le champ poids de la nouvelle série
   requestAnimationFrame(()=>{
@@ -5853,7 +5895,7 @@ function logChange(di,ei,li,key,val){
   if(S.logs[k]&&S.logs[k][li]){
     // Meilleure série des séances PRÉCÉDENTES (aujourd'hui exclu) : sans historique, pas de « record »
     const _today = todayKey();
-    const _hist = getAllLogs(di,ei).filter(([kk])=>!kk.endsWith('_'+_today)).flatMap(([,v])=>v).filter(x=>(x.r||0)>0);
+    const _hist = getAllLogs(di,ei).filter(([kk])=>!kk.endsWith('_'+_today)).flatMap(([,v])=>v).filter(x=>(x.r||0)>0 && !x.band);
     const prevBest = _hist.length ? _hist.reduce((a,b)=>((b.w||0)*(b.r||0)||(b.r||0))>((a.w||0)*(a.r||0)||(a.r||0))?b:a) : null;
     const prevVol = prevBest ? (prevBest.w||0)*(prevBest.r||0)||(prevBest.r||0) : 0;
 
@@ -5883,7 +5925,7 @@ function logChange(di,ei,li,key,val){
       const logs=getLogs(di,ei), best=getBest(di,ei), l=logs[li];
       if(l){
         const vol=(l.w||0)*(l.r||0)||(l.r||0);
-        const isPR=best&&(l.w||0)===(best.w||0)&&(l.r||0)===(best.r||0)&&vol>0;
+        const isPR=!l.band&&best&&(l.w||0)===(best.w||0)&&(l.r||0)===(best.r||0)&&vol>0;
         const volEl=rows[li].querySelector('.act-vol');
         const prEl=rows[li].querySelector('.act-pr');
         if(volEl) volEl.textContent=vol?vol+'kg':'';
@@ -6321,7 +6363,7 @@ function renderModalExos(){
         <div class="field"><label class="lbl">Repos (s)</label><input class="inp" type="number" value="${e.rest||90}" min="0" step="10" onchange="_ee[${i}].rest=parseInt(this.value)||0"/ inputmode="decimal" /></div>
         <div class="field"><label class="lbl">Matériel</label><select class="inp" onchange="(function(v){ const x=_ee[${i}]; let p=null; try{ const a=emptyWeightFor(x); if(a.kind!=='pc' && x.weight>0) p=x.weight-a.empty; }catch(_){} if(v) x.equip=v; else delete x.equip; try{ const b=emptyWeightFor(x); if(p!=null) x.weight = b.kind==='pc' ? 0 : Math.round((b.empty+p)*100)/100; }catch(_){} renderModalExos(); })(this.value)">
           <option value=""${e.equip?'':' selected'}>Auto (d'après le nom)</option>
-          ${[['db2','2 haltères'],['db1','1 haltère'],['ez','Barre EZ'],['straight','Barre olympique'],['pc','Poids du corps / poulie']].map(([v,l])=>`<option value="${v}"${e.equip===v?' selected':''}>${l}</option>`).join('')}
+          ${Object.entries(EQUIP_LABELS).map(([code,l])=>[code==='pc'?'body':code,l]).map(([v,l])=>`<option value="${v}"${e.equip===v?' selected':''}>${l}</option>`).join('')}
         </select></div>
       </div>
       <div class="field" style="margin-top:8px"><label class="lbl">Notes</label><input class="inp" type="text" value="${esc(e.notes||'')}" placeholder="technique…" onchange="_ee[${i}].notes=this.value"/></div>
