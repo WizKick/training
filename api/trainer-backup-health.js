@@ -25,13 +25,19 @@ module.exports = async function (req, res) {
       signal: AbortSignal.timeout(8000)
     });
     if (!response.ok) {
+      const details = await response.json().catch(() => ({}));
+      const rawCode = details?.code ?? details?.error_code;
+      const code = typeof rawCode === 'string' && /^[a-z0-9_]{1,48}$/i.test(rawCode) ? rawCode : 'unknown';
+      console.error(`Supabase health check failed: HTTP ${response.status}, code ${code}`);
       return res.status(502).json({ error: 'supabase_health_failed', upstreamStatus: response.status });
     }
     if (await response.json() !== true) {
+      console.error('Supabase health check returned an unexpected response');
       return res.status(502).json({ error: 'unexpected_health_response' });
     }
     return res.status(200).json({ ok: true });
-  } catch {
+  } catch (error) {
+    console.error(error?.name === 'TimeoutError' ? 'Supabase health check timed out' : 'Supabase health check request failed');
     return res.status(502).json({ error: 'supabase_unreachable' });
   }
 };
