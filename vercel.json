@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/trainer-backup-health",
+      "schedule": "0 7 * * *"
+    }
+  ]
+}
