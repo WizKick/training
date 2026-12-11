@@ -19,20 +19,40 @@
     try { await task(); } catch (err) { status(navigator.onLine ? err.message : 'Hors ligne. Tes données restent sur cet appareil.'); }
     finally { busy = false; controls.forEach(b => b.disabled = false); }
   }
-  async function request(path, init = {}) {
+  async function request(operation, path, init = {}, token = session?.access_token) {
     const response = await fetch(config.url + path, {...init, cache:'no-store', headers:{
-      apikey:config.key, ...(session ? {Authorization:'Bearer '+session.access_token} : {}), ...init.headers
+      apikey:config.key, ...(token ? {Authorization:'Bearer '+token} : {}), ...init.headers
     }});
     if (!response.ok) {
-      if (response.status === 401 && session) { signOut(); throw Error('Session expirée. Reconnecte-toi.'); }
-      const error = await response.json().catch(() => ({}));
-      throw Error(error.message || error.error_description || 'Requête refusée ('+response.status+').');
+      const raw = await response.text();
+      let error = {};
+      try { error = JSON.parse(raw) || {}; } catch {}
+      const code = error.error_code || error.code || error.error;
+      if (session && (response.status === 401 || [
+        'bad_jwt', 'session_expired', 'session_not_found', 'refresh_token_not_found', 'refresh_token_already_used'
+      ].includes(code))) {
+        signOut();
+        throw Error('Session expirée. Reconnecte-toi puis réessaie.');
+      }
+      const detail = [error.message, error.msg, error.error_description, code,
+        error.details, error.detail].find(value => typeof value === 'string' && value.trim());
+      const plain = /^text\/plain\b/i.test(response.headers.get('content-type') || '') ? raw.trim() : '';
+      throw Error(operation+' impossible ('+response.status+').'+
+        ((detail || plain) ? ' '+(detail || plain).slice(0,240) : ' Le service n’a pas précisé la cause.'));
     }
     return response;
   }
   const json = body => ({method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  async function refreshSessionIfNeeded() {
+    if (!session?.expires_at || session.expires_at * 1000 > Date.now() + 60000) return;
+    const previous = session;
+    const response = await request('Renouvellement de la session', '/auth/v1/token?grant_type=refresh_token',
+      json({refresh_token:previous.refresh_token}), null);
+    session = await response.json();
+  }
   async function versions() {
-    const result = await request('/storage/v1/object/list/'+bucket, json({prefix:session.user.id,limit:30,sortBy:{column:'name',order:'desc'}}));
+    await refreshSessionIfNeeded();
+    const result = await request('Actualisation des copies', '/storage/v1/object/list/'+bucket, json({prefix:session.user.id,limit:30,sortBy:{column:'name',order:'desc'}}));
     list.replaceChildren();
     for (const item of await result.json()) {
       if (!/^\d{13}-[a-f0-9-]+\.json$/.test(item.name)) continue;
@@ -47,7 +67,7 @@
       if (!cfg.ok || !cfg.headers.get('content-type')?.includes('application/json')) throw Error('Cloud à configurer dans le projet Vercel.');
       config = await cfg.json(); config.url = config.url.replace(/\/$/,'');
       const pwd = form.querySelector('[type=password]');
-      const result = await request('/auth/v1/token?grant_type=password',json({email:form.querySelector('[type=email]').value.trim(),password:pwd.value}));
+      const result = await request('Connexion', '/auth/v1/token?grant_type=password',json({email:form.querySelector('[type=email]').value.trim(),password:pwd.value}));
       session = await result.json(); pwd.value = '';
       form.hidden = true; form.style.display = 'none'; actions.hidden = false;
       await versions(); status(list.length ? 'Choisis une copie ou sauvegarde cet appareil.' : 'Connecté. Tu peux créer ta première sauvegarde.');
@@ -60,20 +80,24 @@
     const blob = new Blob([JSON.stringify(data)],{type:'application/json'});
     if (blob.size > 50000000) throw Error('La copie dépasse 50 Mo. Utilise la sauvegarde fichier.');
     const name = Date.now()+'-'+crypto.randomUUID()+'.json';
-    await request('/storage/v1/object/'+bucket+'/'+session.user.id+'/'+name,{method:'POST',headers:{'Content-Type':'application/json','x-upsert':'false'},body:blob});
-    status('Copie enregistrée.'); await versions();
+    await refreshSessionIfNeeded();
+    await request('Envoi de la sauvegarde', '/storage/v1/object/'+bucket+'/'+session.user.id+'/'+name,{method:'POST',headers:{'Content-Type':'application/json','x-upsert':'false'},body:blob});
+    try { await versions(); }
+    catch (error) { status('Copie enregistrée. '+error.message); return; }
+    status('Copie enregistrée.');
   });
   el('cloud-load').onclick = () => run(async () => {
     if (!list.value) throw Error('Aucune sauvegarde sélectionnée.');
     status('Téléchargement…');
-    const response = await request('/storage/v1/object/authenticated/'+bucket+'/'+session.user.id+'/'+list.value);
+    await refreshSessionIfNeeded();
+    const response = await request('Téléchargement de la sauvegarde', '/storage/v1/object/authenticated/'+bucket+'/'+session.user.id+'/'+list.value);
     const blob = await response.blob();
     window.sbtPickRestore(new File([blob],list.selectedOptions[0].text+'.json',{type:'application/json'}));
     status('Vérifie le résumé dans la rubrique de restauration avant de confirmer.');
     el('import-preview').scrollIntoView({block:'center'});
   });
   el('cloud-out').onclick = () => run(async () => {
-    try { await request('/auth/v1/logout?scope=local',{method:'POST'}); }
+    try { await request('Déconnexion', '/auth/v1/logout?scope=local',{method:'POST'}); }
     finally { signOut(); status('Déconnecté.'); }
   });
 })();
